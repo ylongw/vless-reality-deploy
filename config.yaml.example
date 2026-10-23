@@ -1,9 +1,13 @@
-# Copy this file to config.yaml before deployment.
-# config.yaml is ignored by Git and may contain a root password.
+# Copy to config.yaml. Dual-exit deployment uses existing SSH Host aliases.
+# Existing devices/credentials/URLs are preserved; users must match live users.
 
 server:
-  # Node name shown in Clash/Mihomo clients.
-  name: "My Reality"
+  # Used by the legacy primary-server bootstrap; dual-exit nodes get fixed labels.
+  name: "美国搬瓦工"
+
+  # One independent UUID and subscription per name. Default: "owner".
+  users: "owner"
+  # For per-device traffic: "macbook-pro,mac-mini,iphone,nhqy"
 
   # Port 443 is used by VLESS Reality. This is the HTTP subscription port.
   sub_port: 8443
@@ -18,7 +22,7 @@ server:
 ssh:
   # Recommended: use an existing Host alias from ~/.ssh/config.
   mode: "key"
-  host: "my-vps"
+  host: "bwg"
   user: ""
   port: ""
   password: ""
@@ -29,3 +33,10 @@ ssh:
   # user: "root"
   # port: 22
   # password: "replace_with_root_password"
+
+# Frankfurt exit. Its dedicated listener accepts only the primary server.
+europe:
+  ssh_host: "hosteons"
+  address: ""
+  port: 443
+  reality_sni: "www.samsung.com"

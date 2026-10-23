@@ -1,167 +1,114 @@
-# VLESS + Reality 单用户一键部署
+# 美国入口 + 法兰克福出口的双节点订阅
 
-面向个人使用的极简部署脚本：一台 Ubuntu VPS、一个 `owner`、一个 VLESS Reality 节点和一个订阅链接。
+个人部署：Shadowrocket / Clash / Mihomo 的每份设备订阅都包含两个节点，两个节点连接的都是美国搬瓦工。
 
-公开版不包含多服务器管理、Cloudflare、域名、用户分配、流量统计、限额或超额拦截。用户只需要填写一个不会进入 Git 的 `config.yaml`，然后运行 `./deploy.sh`。
+```text
+US Direct - <device>             设备 → bwg → 目标
+EU Frankfurt via US - <device>   设备 → bwg → hosteons → 目标
+```
 
-## 自动完成的工作
+欧洲使用独立的设备身份，搬瓦工按认证身份固定选择出口。没有域名分类、GeoIP 选欧洲、测速选路或失败回退；欧洲不可达时，该节点连接失败。未知身份默认阻断。原美国身份、Reality 参数、设备订阅 URL 和历史流量继续保留。
 
-- 在全新 Ubuntu VPS 上安装 Xray Core。
-- 生成一个 VLESS Reality UUID、密钥和 short ID。
-- 在 TCP 443 上运行单个 Reality 入站。
-- 开启 BBR，并放行 SSH、443 和订阅端口。
-- 生成一个兼容 Clash Verge Rev / Mihomo 的静态订阅。
-- 使用随机 token 通过裸 IP HTTP 地址提供订阅。
-- 把完整订阅地址保存到本机 `output/subscription.txt`。
+## 日常使用
 
-## 使用条件
+1. 在 Shadowrocket 更新原有订阅。每个设备的同一订阅会出现美国、欧洲两个节点。
+2. 日常选择美国节点，使用自己的国内直连／其余代理规则。
+3. 使用欧洲服务时，选择欧洲节点，并将 Shadowrocket 的全局路由切换为代理。
+4. 节点订阅不包含 Shadowrocket 的全局路由开关；只换节点不会关闭国内直连规则。
 
-- 本机：macOS 或 Linux，具备 Bash、Python 3、SSH 和 SCP。
-- VPS：全新的 Ubuntu 22.04/24.04，能够以 `root` 登录。
-- VPS 的 TCP 443 和订阅端口（默认 8443）未被其他服务占用。
-- 推荐提前把 SSH 公钥添加到 VPS；也支持 IP + root 密码模式。
+一份订阅仅含当前设备的两个身份。请不要在设备间共用订阅，否则流量归属会合并。
 
-## 快速开始：SSH 密钥/别名模式（推荐）
+全局模式仅保护由客户端接管的连接。关闭客户端、隧道崩溃或切回日常模式后的后台请求需要另外考虑；服务器不能阻断没有进入隧道的本地直连。节点支持 UDP 转发，但 Vision 的 UDP/443 行为及客户端是否回落 TCP 要以实际版本为准。
 
-### 1. 克隆并创建本地配置
+## 部署
+
+本机需要 Python 3、SSH、SCP；两台机器需要 Debian/Ubuntu、root SSH 别名和相同 CPU 架构。主服务器需要已有本仓库的按设备 Xray、Nginx 和流量统计部署。欧洲端可以是空机器；若已有不受本工具管理的 Xray 配置，会停止以避免覆盖。
 
 ```bash
-git clone https://github.com/ylongw/vless-reality-deploy.git
-cd vless-reality-deploy
 cp config.yaml.example config.yaml
+# 填写现有设备名；默认 SSH 别名为 bwg 和 hosteons
 chmod 600 config.yaml
-```
-
-`config.yaml` 已被 `.gitignore` 排除。Git 中只保留不含真实信息的 `config.yaml.example`。
-
-### 2. 准备 SSH 别名
-
-先确保本机可以免密登录 VPS，例如在 `~/.ssh/config` 中配置：
-
-```sshconfig
-Host my-vps
-  HostName 1.2.3.4
-  User root
-  IdentityFile ~/.ssh/id_ed25519
-```
-
-确认连接：
-
-```bash
-ssh my-vps
-```
-
-### 3. 填写 `config.yaml`
-
-```yaml
-server:
-  name: "My Reality"
-  sub_port: 8443
-  address: ""
-  reality_sni: "www.samsung.com"
-
-ssh:
-  mode: "key"
-  host: "my-vps"
-  user: ""
-  port: ""
-  password: ""
-```
-
-密钥模式下，`ssh.host` 可以直接使用 `~/.ssh/config` 中的 Host 别名。`server.address` 留空时，脚本会通过 `ssh -G` 解析该别名的 `HostName`，并将它用于节点和订阅地址；如 HostName 不是 VPS 的公网地址，请显式填写 `server.address`。
-
-### 4. 检查并部署
-
-```bash
 ./deploy.sh --dry-run
+./deploy.sh
+python3 verify.py --fault-test
+```
+
+`--dry-run` 只读。正式部署先备份两端，再从主服务器复制并校验同版本 Xray 二进制。不会自动升级主服务器内核。欧洲监听端口仅允许主服务器 IPv4，IPv6 入站也会阻断；该规则通过 systemd 在 Xray 启动前加载。
+
+欧洲身份和密钥保存在远端 `/var/lib/xray/dual-exit.json`；重复执行复用身份。美国侧增加每设备 `+eu@vps` 身份，欧洲中转的服务间凭据不会出现在设备订阅中。配置先通过 Xray 校验，写入后检查 Nginx 和服务，失败会恢复本次修改前文件。
+
+重复部署不会重新生成已有凭据，文件未变化时不重启 Xray。服务重新启动也继续使用固定出口，不以可用性改变路线。
+
+全新主服务器可先使用保留的 `bootstrap.sh`（原单机部署入口）：
+
+```bash
+./bootstrap.sh --dry-run
+./bootstrap.sh
 ./deploy.sh
 ```
 
-`--dry-run` 只检查本机依赖、SSH、root 身份、远端服务和端口，不会上传或修改服务器。
+`bootstrap.sh --force` 会重建凭据，仅用于明确的重装。正常升级使用 `deploy.sh`，它没有 `--force` 覆盖选项。双节点部署仅支持 SSH 别名；用户、端口和密钥在 `~/.ssh/config` 配置。
 
-部署成功后：
+## 订阅格式
 
-```bash
-cat output/subscription.txt
-```
+`output/subscription.txt` 保存各设备的统一订阅 URL，不在终端输出凭据。
 
-把输出的 URL 添加到 Clash Verge Rev 或其他兼容 Mihomo/Clash Meta 的客户端即可。
+- 原 URL：按 User-Agent 为 Shadowrocket 返回 Base64 VLESS URI 列表；其他客户端返回兼容 YAML 的 JSON 配置。
+- 原 URL 后追加 `/shadowrocket`：强制返回 Shadowrocket 格式。
+- 原 URL 后追加 `/clash`：强制返回 Clash/Mihomo 格式。
+- 也支持 `?format=shadowrocket` / `?format=clash`。
 
-## IP + root 密码模式
+这两种格式都只有美国和欧洲两个节点，且连接地址都是搬瓦工。Clash/Mihomo 配置中的 Proxy 是手动选择组，不包含 DIRECT 或自动回退。其日常规则为国内 IP 直连、其余 Proxy；全局使用时将 Proxy 组选择欧洲，再将 Global 选择欧洲（或选择已指向欧洲的 Proxy 组），这样配置中显式经 Proxy 转发的 DNS 也使用欧洲通道。
 
-如果 VPS 还没有配置 SSH 公钥，可以把同一份 `config.yaml` 改为：
+沿用现有的 HTTP 订阅端口和 URL，因此此变更没有为订阅传输添加 TLS；Reality 代理流量本身是加密的。订阅包含认证信息，只保存在忽略的 `output/` 和远端受控路径中，不要提交或公开这些文件。
 
-```yaml
-server:
-  name: "My Reality"
-  sub_port: 8443
-  address: ""
-  reality_sni: "www.samsung.com"
-
-ssh:
-  mode: "password"
-  host: "1.2.3.4"
-  user: "root"
-  port: 22
-  password: "你的 root 密码"
-```
-
-密码模式下 `server.address` 同样可以留空，脚本会直接使用 `ssh.host` 的 VPS IP，因此 IP 只需要填写一次。
-
-密码模式要求本机已安装 `sshpass`。脚本通过 `SSHPASS` 环境变量调用它，不会把密码放进 SSH 命令参数或终端日志；但密码仍以明文保存在本地 `config.yaml` 中，因此推荐优先使用密钥模式，并保持文件权限为 `600`。
-
-安装好 `sshpass` 后使用同样的命令：
+## 验证
 
 ```bash
-./deploy.sh --dry-run
-./deploy.sh
+python3 -m unittest -v test_dual_exit.py
+python3 verify.py
+python3 verify.py --fault-test
+# 如未安装 Clash Verge，可提供自己的 mihomo 二进制
+python3 verify.py --client /absolute/path/to/mihomo --fault-test
 ```
 
-## 配置字段
+验证器启动独立临时客户端，使用随机 localhost 端口，不更改现有 Clash Verge / Shadowrocket 的运行配置。验证内容：
 
-| 字段 | 必填 | 说明 |
-|---|---|---|
-| `server.name` | 否 | 客户端显示的节点名称，默认 `Reality` |
-| `server.sub_port` | 否 | 裸 IP HTTP 订阅端口，默认 `8443` |
-| `server.address` | 否 | 节点/订阅使用的公网 IP、IPv6 或域名；留空时从 SSH 配置推导 |
-| `server.reality_sni` | 否 | Reality 握手目标，默认 `www.samsung.com` |
-| `ssh.mode` | 是 | `key` 或 `password` |
-| `ssh.host` | 是 | 密钥模式为 SSH Host 别名；密码模式为 VPS IP/主机名 |
-| `ssh.user` | 密码模式 | 密码模式默认 `root`；密钥模式留空可沿用 SSH config |
-| `ssh.port` | 否 | 密钥模式留空可沿用 SSH config；密码模式默认填写 `22` |
-| `ssh.password` | 密码模式 | VPS root 密码；真实配置不会进入 Git |
+- 所有订阅两种格式均可获取且恰好两个节点，没有其他设备凭据；无效 token 返回 404。
+- 已发布的 Mihomo 配置通过真实客户端语法检查。
+- 每个身份经真实 HTTPS 请求返回预期的美国或德国出口 IP，且各自统计计数增长。
+- 两条路径经 SOCKS UDP 发出的 DNS 源地址回显符合预期出口。
+- `--fault-test` 临时阻断搬瓦工到欧洲的唯一中转连接：欧洲 TCP/UDP 失败，美国仍能访问；解除后欧洲恢复。
+- 注入故障前先安排 60 秒自动撤销，并在正常或异常退出时主动撤销。
 
-## 防止误覆盖
+验证不登录银行、交易所，不进行 HTTPS 解密，也不代表已经在每个实际 App 或 Shadowrocket UI 上测试过。客户端断开后的系统行为需要设备侧验收。
 
-`./deploy.sh` 默认只接受全新 VPS。如果发现 `/usr/local/etc/xray/config.json`，脚本会停止，防止覆盖现有 Reality 私钥、UUID 和订阅。
+完整结果位于本次 `output/deploy-*/verify-*/report.json`，包含实际 IP 等私有部署数据；不要公开。`output/dual-exit-latest` 指向最近部署目录。
 
-只有确定要完全重装并让客户端重新导入时才运行：
+## 流量统计与回滚
 
 ```bash
-./deploy.sh --force
+ssh bwg /usr/local/bin/vless-traffic show
+ssh bwg /usr/local/bin/vless-traffic show --by-route
+ssh bwg /usr/local/bin/vless-traffic show --json
+ssh bwg /usr/local/bin/vless-traffic export > traffic.csv
 ```
 
-强制重装前，远端脚本会保留带 UTC 时间戳的旧 Xray 配置和旧订阅文件备份。
+默认按设备合并美国和欧洲流量，`--by-route` 显示原身份与 `+eu@vps` 身份。旧历史数据保留；每分钟采样和正常停机前采样继续工作，计数器不被重置。突然断电仍可能丢失上一次采样后的增量。
 
-## 文件说明
+每次部署的私有目录包含两端备份和部署清单。远端变更前的逐文件状态保存在 `/root/vless-backups/dual-*/rollback.json`。部署期间校验失败会自动恢复当前主机；跨主机不是分布式事务，若欧洲成功而主机失败，旧美国服务仍保留，欧洲新增服务可供重试。手动回滚需使用对应主机的记录调用 `remote_manage.restore`，并先确认要撤销的是哪一轮部署，不要回滚其他工作。
 
-| 文件 | 说明 |
+## 文件
+
+| 文件 | 用途 |
 |---|---|
-| `config.yaml.example` | 可公开的配置模板 |
-| `config.yaml` | 用户本地真实配置，已被 Git 忽略 |
-| `deploy.sh` | 用户执行的本地一键部署入口 |
-| `read_config.py` | 无第三方依赖的精简 YAML 配置读取器 |
-| `install_vless.sh` | 由 `deploy.sh` 临时上传并在 VPS 上执行的安装脚本 |
-| `output/subscription.txt` | 本地生成的完整订阅地址，已被 Git 忽略且权限为 `600` |
+| `deploy.sh` / `deploy.py` | 双服务器预检、备份和幂等部署 |
+| `dual_exit.py` | 固定出口路由及两种订阅生成 |
+| `remote_manage.py` | 远端配置测试、原子文件替换和回滚 |
+| `verify.py` | 实际出口、UDP、统计和故障测试 |
+| `traffic_stats.py` | 持久化设备及出口流量 |
+| `bootstrap.sh` / `install_vless.sh` | 保留的全新主服务器安装流程 |
+| `read_config.py` | 无第三方依赖的配置读取器 |
+| `test_dual_exit.py` | 身份保留、拒绝默认路由和统计回归测试 |
 
-## 安全说明
-
-- VLESS Reality 节点流量本身使用 Reality/TLS；订阅 URL 是另一条独立链路。
-- 为了保持裸 IP 和零域名依赖，订阅使用 HTTP。随机 token 可以防止地址被轻易猜中，但不能防止链路上的被动监听。
-- 不要公开 `config.yaml`、`output/subscription.txt` 或 VPS 上的 `/root/vless_subscription.txt`。
-- 如需加密订阅分发，应自行增加 HTTPS/域名；本仓库刻意不包含 Cloudflare 和证书自动化。
-- 远端安装会启用 UFW，并在启用前放行配置中的 SSH 端口、443 和订阅端口。
-
-## License
-
-MIT
+MIT。

@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import re
 import shlex
 import sys
 
@@ -108,8 +109,18 @@ def normalized_config(data):
         if not password:
             raise ValueError("ssh.password is required in password mode")
 
+    raw_users = server.get("users", "owner")
+    if not isinstance(raw_users, str):
+        raise ValueError("server.users must be a comma-separated string")
+    users = [name.strip() for name in raw_users.split(",")]
+    if not users or any(not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name) for name in users):
+        raise ValueError("server.users must contain names using lowercase letters, digits, _ or -")
+    if len(set(users)) != len(users):
+        raise ValueError("server.users must not contain duplicate names")
+
     return {
         "NODE_NAME": str(server.get("name") or "Reality").strip(),
+        "USER_NAMES": ",".join(users),
         "SERVER_ADDRESS": str(server.get("address") or "").strip(),
         "SUB_PORT": parse_port(
             server.get("sub_port", 8443), "server.sub_port", allow_empty=False
