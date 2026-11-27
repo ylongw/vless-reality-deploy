@@ -7,7 +7,7 @@ server:
 
   # One independent UUID and subscription per name. Default: "owner".
   users: "owner"
-  # For per-device traffic: "macbook-pro,mac-mini,iphone,nhqy"
+  # For per-device traffic: "macbook-pro,mac-mini,iphone,desktop"
 
   # Port 443 is used by VLESS Reality. This is the HTTP subscription port.
   sub_port: 8443
